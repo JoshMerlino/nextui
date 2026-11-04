@@ -6,7 +6,7 @@ import { IconButton } from "nextui/IconButton";
 import type { Option } from "nextui/Option";
 import { Popover } from "nextui/Popover";
 import { cn } from "nextui/util";
-import React, { Children, createContext, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactElement, type RefObject } from "react";
+import React, { Children, createContext, forwardRef, isValidElement, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { MdChevronLeft } from "react-icons/md";
 import { classes, POPOVER_PROPS } from ".";
 import BaseInput from "./BaseInput";
@@ -48,8 +48,14 @@ export default forwardRef<HTMLInputElement, ExtractProps<typeof BaseInput> & Pic
 	const popoverProps = pick(props, POPOVER_PROPS);
 	const { contained: contained = true, ...restPopoverProps } = popoverProps;
 
+	// The option elements, and nothing else. `cond && <Option />` leaves a
+	// `false` behind, or an empty string when `cond` is one, and neither has
+	// props to read. Every index below (selected, focused, the menu's rows)
+	// counts in this one list, so they cannot disagree about which is which.
+	const items = useMemo(() => Children.toArray(children).filter(isValidElement) as ReactElement<ExtractProps<typeof Option>>[], [ children ]);
+
 	// Get the options
-	const options = (Children.toArray(children) as ReactElement<ExtractProps<typeof Option>>[])
+	const options = items
 		.map(({ props }) => ({ value: props.value, label: props.label ?? (Children.toArray(props.children).join("") || null) }));
 
 	// Initialize the state
@@ -109,7 +115,7 @@ export default forwardRef<HTMLInputElement, ExtractProps<typeof BaseInput> & Pic
 		if (!current) return;
 		
 		// Get the selected option
-		const selectedOption = Children.toArray(children)[selected] as ReactElement<ExtractProps<typeof Option>>;
+		const selectedOption = items[selected];
 		if (!selectedOption) return;
 
 		const label = selectedOption.props.label ?? Children.toArray(selectedOption.props.children).join("");
@@ -127,25 +133,29 @@ export default forwardRef<HTMLInputElement, ExtractProps<typeof BaseInput> & Pic
 		current.dispatchEvent(event);
 		setPopoverOpen(false);
 
-	}, [ children, ref, selected ]);
+	}, [ items, ref, selected ]);
 
 	// Expose the custom value getter/setter
 	useImperativeHandle(forwarded, function() {
 		return {
 			get value() {
-				const selectedOption = Children.toArray(children)[selected] as ReactElement<ExtractProps<typeof Option>>;
+
+				// Nothing chosen yet reads as empty, the way a native select with
+				// no selection does, rather than throwing on a missing option
+				const selectedOption = items[selected];
+				if (!selectedOption) return "";
 				const label = selectedOption.props.label ?? Children.toArray(selectedOption.props.children).join("");
 				return selectedOption.props.value?.toString() || label;
 			},
 			set value(value: string) {
-				const options = (Children.toArray(children) as ReactElement<ExtractProps<typeof Option>>[])
+				const options = items
 					.map(({ props }) => ({ value: props.value, label: props.label ?? Children.toArray(props.children).join("") }));
 				const selected = options.find(({ value: v }) => v?.toString() === value.toString());
 				if (!selected) return;
 				setSelected(options.indexOf(selected));
 			}
 		};
-	} as () => HTMLInputElement, [ children, selected ]);
+	} as () => HTMLInputElement, [ items, selected ]);
 	
 	// Attach keyboard event listeners
 	useEventMap(wrapperRef, {
@@ -155,12 +165,12 @@ export default forwardRef<HTMLInputElement, ExtractProps<typeof BaseInput> & Pic
 
 				case "ArrowDown":
 					event.preventDefault();
-					setFocused(focused => (focused + 1) % Children.count(children));
+					setFocused(focused => (focused + 1) % items.length);
 					break;
-				
+
 				case "ArrowUp":
 					event.preventDefault();
-					setFocused(focused => (focused - 1 + Children.count(children)) % Children.count(children));
+					setFocused(focused => (focused - 1 + items.length) % items.length);
 					break;
 				
 				case " ":
@@ -195,7 +205,7 @@ export default forwardRef<HTMLInputElement, ExtractProps<typeof BaseInput> & Pic
 	// go inside an <input> at all, so it is drawn over the top and the input's
 	// own text is hidden: the value, the label float and the form all still read
 	// off the input, which is the part that has to keep working.
-	const chosen = Children.toArray(children)[selected] as ReactElement<ExtractProps<typeof Option>> | undefined;
+	const chosen = items[selected] as ReactElement<ExtractProps<typeof Option>> | undefined;
 	const overlay = chosen && typeof chosen.props.children !== "string" ? chosen.props.children : null;
 
 	return (
@@ -263,8 +273,8 @@ export default forwardRef<HTMLInputElement, ExtractProps<typeof BaseInput> & Pic
 					<ul className={ cn("flex flex-col py-2 group/select max-h-full overflow-y-auto min-h-0 grow", props.size === "dense" && "size-dense") }
 						style={{ maxHeight: "inherit" }}>
 
-						{ /* Iterate over children and provide the select context */ }
-						{ Children.map(children, (child, key) => <SelectProvider
+						{ /* Iterate over the options and provide the select context */ }
+						{ items.map((child, key) => <SelectProvider
 							key={ key }
 							value={{
 								ref,
